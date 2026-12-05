@@ -1,4 +1,4 @@
-## MobileDumper-7 — iOS Theos Tweak Makefile
+## MobileDumper-7 â€” iOS Theos Tweak Makefile
 ## Build from this directory: make package
 
 THEOS_PACKAGE_SCHEME ?= rootless
@@ -31,7 +31,8 @@ endif
 DISABLED_WARNINGS = -Wno-unused-parameter \
     -Wno-unused-function \
     -Wno-missing-field-initializers \
-    -Wno-deprecated-declarations
+    -Wno-deprecated-declarations \
+    -Wno-character-conversion
 
 $(TWEAK_NAME)_CCFLAGS = \
     -std=c++20 \
