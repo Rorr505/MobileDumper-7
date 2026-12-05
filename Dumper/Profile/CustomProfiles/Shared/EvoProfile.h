@@ -28,7 +28,7 @@ public:
 		// TODO: replace with the iOS value that matches GMemory->GetProcessName().
 		// Check CFBundleIdentifier / CFBundleExecutable in Payload/*.app/Info.plist.
 		// Look at PUBG.h to see which form the other iOS profiles use.
-		return {"com.evoredux.game"};
+		return {"REPLACE.WITH.IOS.BUNDLE.ID"};
 	}
 
 	void OverrideDecryptCallbacks(FDecryptCallbacks& Callbacks) const override
@@ -145,7 +145,9 @@ private:
 	{
 		if (!bKeysResolved)
 		{
-			const uintptr_t Base = MD7::Globals::GMemory->GetUnrealModule().GetBase();
+			// iOS: GetBase() returns the ASLR slide only (log: Start 0x102C3C000, Base 0x2C3C000),
+			// so add the Mach-O vmaddr base 0x100000000 to make Base + RVA a real address.
+			const uintptr_t Base = MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x100000000ULL;
 
 			Keys.ChunkK1  = MD7::Globals::GMemory->Read<uint64_t>(Base + 0x79187D8);
 			Keys.ChunkK2  = MD7::Globals::GMemory->Read<uint64_t>(Base + 0x79187E0);
