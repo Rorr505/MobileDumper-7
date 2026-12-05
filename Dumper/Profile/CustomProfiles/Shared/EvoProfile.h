@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../IProfile.h"
+#include "../../../Utils/Logger.h"
 
 // =====================================================================
 //  EvoProfile — iOS build 1.0.3
@@ -128,6 +129,23 @@ private:
 
 	mutable FEncryptionKeys Keys;
 	mutable bool bKeysResolved = false;
+	mutable bool bDumpedDebug = false;
+
+	// TEMPORARY DEBUG: log the raw qwords around the suspected key area once,
+	// so we can tell real random keys apart from struct fields / pointers.
+	void DumpDebugRegion(uintptr_t Base) const
+	{
+		if (bDumpedDebug)
+			return;
+		bDumpedDebug = true;
+
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] Base(slide+0x100000000)={:#x}\n", static_cast<uint64_t>(Base));
+		for (uint32_t Off = 0x6E0; Off <= 0x808; Off += 8)
+		{
+			const uint64_t V = MD7::Globals::GMemory->Read<uint64_t>(Base + 0x7918000 + Off);
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] static 0x{:x} = {:#018x}\n", static_cast<uint64_t>(0x107918000ULL + Off), V);
+		}
+	}
 
 	static uint64_t Rotr64(uint64_t V, int N)
 	{
@@ -148,6 +166,8 @@ private:
 			// iOS: GetBase() returns the ASLR slide only (log: Start 0x102C3C000, Base 0x2C3C000),
 			// so add the Mach-O vmaddr base 0x100000000 to make Base + RVA a real address.
 			const uintptr_t Base = MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x100000000ULL;
+
+			DumpDebugRegion(Base);
 
 			Keys.ChunkK1  = MD7::Globals::GMemory->Read<uint64_t>(Base + 0x79187D8);
 			Keys.ChunkK2  = MD7::Globals::GMemory->Read<uint64_t>(Base + 0x79187E0);
