@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <string>
+#include <streambuf>
+#include <istream>
 
 #include "../Json/json.hpp"
 
