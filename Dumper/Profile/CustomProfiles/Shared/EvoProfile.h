@@ -36,7 +36,7 @@ public:
 	{
 		// TEMPORARY DEBUG: proves which build is running and dumps the key region
 		// right away (this function is always called, unlike the decrypt callbacks).
-		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v4: OverrideDecryptCallbacks called\n");
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v5: OverrideDecryptCallbacks called\n");
 		DumpDebugRegion(MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x100000000ULL);
 
 		// The AI analysis says this function decrypts the Objects ARRAY BASE
@@ -60,6 +60,17 @@ public:
 		Callbacks.ChunkedObjects.FUObjectItem.Object = [this](const FDecryptContext<uintptr_t>& Context) -> uintptr_t
 		{
 			return DecryptObjectItemPointer(Context.RawValue);
+		};
+
+		// Live object count, [GUObjectArray+0x48]: n = K2 ^ ror32(raw - K1, 30), 0 if raw == 0.
+		Callbacks.FixedObjects.NumObjects = [this](const FDecryptContext<int32>& Context) -> int32
+		{
+			return DecryptObjectCount(Context.RawValue);
+		};
+
+		Callbacks.ChunkedObjects.NumElements = [this](const FDecryptContext<int32>& Context) -> int32
+		{
+			return DecryptObjectCount(Context.RawValue);
 		};
 
 		Callbacks.NameStorage.Chunk = [this](const FDecryptIndexedContext<uintptr_t>& Context) -> uintptr_t
@@ -143,6 +154,8 @@ private:
 		uint64_t NameB    = 0; // Base+0x7918710
 		uint32_t PropK1   = 0; // Base+0x7918738
 		uint32_t PropK2   = 0; // Base+0x7918740
+		uint32_t NumK1    = 0; // Base+0x79187F0 (low 32 bits)
+		uint32_t NumK2    = 0; // Base+0x79187E8 (low 32 bits)
 	};
 
 	mutable FEncryptionKeys Keys;
@@ -196,6 +209,8 @@ private:
 			Keys.NameB    = MD7::Globals::GMemory->Read<uint64_t>(Base + 0x7918710);
 			Keys.PropK1   = MD7::Globals::GMemory->Read<uint32_t>(Base + 0x7918738);
 			Keys.PropK2   = MD7::Globals::GMemory->Read<uint32_t>(Base + 0x7918740);
+			Keys.NumK1    = MD7::Globals::GMemory->Read<uint32_t>(Base + 0x79187F0);
+			Keys.NumK2    = MD7::Globals::GMemory->Read<uint32_t>(Base + 0x79187E8);
 
 			// Keys are derived at game startup (zero before that). Only cache once
 			// they are filled in, otherwise a too-early read would stick forever.
@@ -242,6 +257,17 @@ private:
 
 		const FEncryptionKeys& K = GetEncryptionKeys();
 		return K.NameA ^ __builtin_bswap64(Rotr64(K.NameB ^ BlockAddr, 2));
+	}
+
+	// n = K2 ^ ror32( raw - K1, 30 ), and 0 when raw == 0
+	int32 DecryptObjectCount(int32 RawCount) const
+	{
+		if (RawCount == 0)
+			return 0;
+
+		const FEncryptionKeys& K = GetEncryptionKeys();
+		const uint32_t T         = static_cast<uint32_t>(RawCount) - K.NumK1;
+		return static_cast<int32>(K.NumK2 ^ Rotr32(T, 30));
 	}
 
 	// offset = ror32( enc - K2, 29 ) + K1
