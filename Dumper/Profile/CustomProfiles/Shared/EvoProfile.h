@@ -29,19 +29,32 @@ public:
 		// TODO: replace with the iOS value that matches GMemory->GetProcessName().
 		// Check CFBundleIdentifier / CFBundleExecutable in Payload/*.app/Info.plist.
 		// Look at PUBG.h to see which form the other iOS profiles use.
-		return {"REPLACE.WITH.IOS.BUNDLE.ID"};
+		return {"com.evoredux.game", "Evolution"};
 	}
 
 	void OverrideDecryptCallbacks(FDecryptCallbacks& Callbacks) const override
 	{
 		// TEMPORARY DEBUG: proves which build is running and dumps the key region
 		// right away (this function is always called, unlike the decrypt callbacks).
-		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v3: OverrideDecryptCallbacks called\n");
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v4: OverrideDecryptCallbacks called\n");
 		DumpDebugRegion(MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x100000000ULL);
 
-		Callbacks.ChunkedObjects.Chunk = [this](const FDecryptIndexedContext<uintptr_t>& Context) -> uintptr_t
+		// The AI analysis says this function decrypts the Objects ARRAY BASE
+		// ([GUObjectArray+0x40]) and the result is indexed as base + 0x28 * index,
+		// so hook the "Objects" callbacks (not the per-chunk one) for both layouts.
+		Callbacks.FixedObjects.Objects = [this](const FDecryptContext<uintptr_t>& Context) -> uintptr_t
 		{
 			return DecryptObjectChunk(Context.RawValue);
+		};
+
+		Callbacks.ChunkedObjects.Objects = [this](const FDecryptContext<uintptr_t>& Context) -> uintptr_t
+		{
+			return DecryptObjectChunk(Context.RawValue);
+		};
+
+		Callbacks.FixedObjects.FUObjectItem.Object = [this](const FDecryptContext<uintptr_t>& Context) -> uintptr_t
+		{
+			return DecryptObjectItemPointer(Context.RawValue);
 		};
 
 		Callbacks.ChunkedObjects.FUObjectItem.Object = [this](const FDecryptContext<uintptr_t>& Context) -> uintptr_t
