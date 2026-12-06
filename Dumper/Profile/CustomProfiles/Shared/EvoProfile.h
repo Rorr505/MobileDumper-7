@@ -34,6 +34,11 @@ public:
 
 	void OverrideDecryptCallbacks(FDecryptCallbacks& Callbacks) const override
 	{
+		// TEMPORARY DEBUG: proves which build is running and dumps the key region
+		// right away (this function is always called, unlike the decrypt callbacks).
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v3: OverrideDecryptCallbacks called\n");
+		DumpDebugRegion(MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x100000000ULL);
+
 		Callbacks.ChunkedObjects.Chunk = [this](const FDecryptIndexedContext<uintptr_t>& Context) -> uintptr_t
 		{
 			return DecryptObjectChunk(Context.RawValue);
@@ -130,6 +135,7 @@ private:
 	mutable FEncryptionKeys Keys;
 	mutable bool bKeysResolved = false;
 	mutable bool bDumpedDebug = false;
+	mutable int ChunkLogCount = 0;
 
 	// TEMPORARY DEBUG: log the raw qwords around the suspected key area once,
 	// so we can tell real random keys apart from struct fields / pointers.
@@ -195,7 +201,14 @@ private:
 		const FEncryptionKeys& K = GetEncryptionKeys();
 		uint64_t X               = Rotr64(K.ChunkK1 ^ ChunkAddr, 13);
 		X                       -= K.ChunkK2;
-		return K.ChunkK1 ^ Rotr64(X, 11);
+		const uint64_t Out       = K.ChunkK1 ^ Rotr64(X, 11);
+
+		if (ChunkLogCount < 8)
+		{
+			++ChunkLogCount;
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] chunk raw={:#018x} -> {:#018x}\n", static_cast<uint64_t>(ChunkAddr), Out);
+		}
+		return Out;
 	}
 
 	// obj = K ^ ror64( enc ^ Mask, 48 )
