@@ -32,11 +32,20 @@ public:
 		return {"com.evoredux.game", "Evolution"};
 	}
 
+	// Best candidate from the debug log: static 0x10781D3F0 (RVA 0x781D3F0).
+	// GetBase() on iOS is the ASLR slide only, so slide + static address = runtime address.
+	uintptr_t GetGObjects() const override
+	{
+		const uintptr_t Root = MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x10781D3F0ULL;
+		ProbeObjectArray(Root);
+		return Root;
+	}
+
 	void OverrideDecryptCallbacks(FDecryptCallbacks& Callbacks) const override
 	{
 		// TEMPORARY DEBUG: proves which build is running and dumps the key region
 		// right away (this function is always called, unlike the decrypt callbacks).
-		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v5: OverrideDecryptCallbacks called\n");
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] EvoProfile ios-1.0.3 build v6: OverrideDecryptCallbacks called\n");
 		DumpDebugRegion(MD7::Globals::GMemory->GetUnrealModule().GetBase() + 0x100000000ULL);
 
 		// The AI analysis says this function decrypts the Objects ARRAY BASE
@@ -162,6 +171,8 @@ private:
 	mutable bool bKeysResolved = false;
 	mutable bool bDumpedDebug = false;
 	mutable int ChunkLogCount = 0;
+	mutable int ItemLogCount = 0;
+	mutable bool bProbed = false;
 
 	// TEMPORARY DEBUG: log the raw qwords around the suspected key area once,
 	// so we can tell real random keys apart from struct fields / pointers.
@@ -220,6 +231,60 @@ private:
 		return Keys;
 	}
 
+	// TEMPORARY DEBUG: inspect the suspected GUObjectArray root and print what it holds.
+	void ProbeObjectArray(uintptr_t Root) const
+	{
+		if (bProbed)
+			return;
+		bProbed = true;
+
+		auto& G = *MD7::Globals::GMemory;
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoProbe] root={:#x} readable={}\n", static_cast<uint64_t>(Root), G.IsAddressReadable(Root));
+
+		for (uint32_t Off = 0x60; Off <= 0xA8; Off += 8)
+		{
+			const uint64_t Raw = G.Read<uint64_t>(Root + Off);
+			const uint64_t Dec = DecryptObjectChunk(Raw);
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoProbe] +{:#x} raw={:#018x} dec={:#018x} rawRd={} decRd={}\n", Off, Raw, Dec, G.IsAddressReadable(static_cast<uintptr_t>(Raw)), G.IsAddressReadable(static_cast<uintptr_t>(Dec)));
+		}
+
+		for (uint32_t Off = 0x60; Off <= 0xA8; Off += 4)
+		{
+			const int32 Raw = G.Read<int32>(Root + Off);
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoProbe] +{:#x} i32 raw={} count={}\n", Off, Raw, DecryptObjectCount(Raw));
+		}
+
+		const uint64_t RawObjs = G.Read<uint64_t>(Root + 0x70);
+		const uintptr_t Tables[2] = {static_cast<uintptr_t>(RawObjs), DecryptObjectChunk(RawObjs)};
+		for (int T = 0; T < 2; ++T)
+		{
+			const uintptr_t Table = Tables[T];
+			if (!G.IsAddressReadable(Table))
+				continue;
+
+			const uint64_t Chunk0 = G.Read<uint64_t>(Table);
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoProbe] table({}) {:#x} chunk0={:#018x} rd={}\n", T == 0 ? "plain" : "decrypted", static_cast<uint64_t>(Table), Chunk0, G.IsAddressReadable(static_cast<uintptr_t>(Chunk0)));
+
+			const uintptr_t Chunks[2] = {static_cast<uintptr_t>(Chunk0), DecryptObjectChunk(Chunk0)};
+			for (int C = 0; C < 2; ++C)
+			{
+				if (!G.IsAddressReadable(Chunks[C]))
+					continue;
+
+				for (int I = 0; I < 3; ++I)
+				{
+					const uintptr_t Item = Chunks[C] + I * 0x28;
+					for (int F = 0; F < 5; ++F)
+					{
+						const uint64_t Raw = G.Read<uint64_t>(Item + F * 8);
+						const uint64_t Dec = DecryptObjectItemPointer(Raw);
+						MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoProbe] chunk({}) item{} +{:#x} raw={:#018x} dec={:#018x} rawRd={} decRd={}\n", C == 0 ? "plain" : "decrypted", I, F * 8, Raw, Dec, G.IsAddressReadable(static_cast<uintptr_t>(Raw)), G.IsAddressReadable(static_cast<uintptr_t>(Dec)));
+					}
+				}
+			}
+		}
+	}
+
 	// chunk = K1 ^ ror64( ror64(enc ^ K1, 13) - K2, 11 )
 	uintptr_t DecryptObjectChunk(uintptr_t ChunkAddr) const
 	{
@@ -231,10 +296,10 @@ private:
 		X                       -= K.ChunkK2;
 		const uint64_t Out       = K.ChunkK1 ^ Rotr64(X, 11);
 
-		if (ChunkLogCount < 8)
+		if (ChunkLogCount < 24 && MD7::Globals::GMemory->IsAddressReadable(static_cast<uintptr_t>(Out)))
 		{
 			++ChunkLogCount;
-			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] chunk raw={:#018x} -> {:#018x}\n", static_cast<uint64_t>(ChunkAddr), Out);
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] objs/chunk HIT raw={:#018x} -> {:#018x} (readable)\n", static_cast<uint64_t>(ChunkAddr), Out);
 		}
 		return Out;
 	}
@@ -246,7 +311,14 @@ private:
 			return ObjAddr;
 
 		const FEncryptionKeys& K = GetEncryptionKeys();
-		return K.ItemK ^ Rotr64(K.ItemMask ^ ObjAddr, 48);
+		const uint64_t Out       = K.ItemK ^ Rotr64(K.ItemMask ^ ObjAddr, 48);
+
+		if (ItemLogCount < 24 && MD7::Globals::GMemory->IsAddressReadable(static_cast<uintptr_t>(Out)))
+		{
+			++ItemLogCount;
+			MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "[EvoDbg] item HIT raw={:#018x} -> {:#018x} (readable)\n", static_cast<uint64_t>(ObjAddr), Out);
+		}
+		return Out;
 	}
 
 	// entry = A ^ bswap64( ror64( enc ^ B, 2 ) )
