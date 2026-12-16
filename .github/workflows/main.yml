@@ -35,7 +35,7 @@ jobs:
         working-directory: Theos
         run: |
           make clean || true
-          make package FINALPACKAGE=1 ADDITIONAL_CPPFLAGS="-Wno-character-conversion -Wno-error"
+          make package FINALPACKAGE=1 USE_MODULES=0 ADDITIONAL_CCFLAGS="-fno-modules -Wno-character-conversion -Wno-error"
 
 
       - name: Collect output
